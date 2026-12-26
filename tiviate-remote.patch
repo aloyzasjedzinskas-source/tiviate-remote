@@ -590,3 +590,19 @@ index 0000000..76a8e85
 +        assertNull(RemoteUpdates.parse(release, "fixture/other"))
 +    }
 +}
+diff --git a/settings.gradle.kts b/settings.gradle.kts
+index 06fa0fa..6b782b8 100644
+--- a/settings.gradle.kts
++++ b/settings.gradle.kts
+@@ -2,4 +2,5 @@ pluginManagement {
+     repositories {
+         google()
++        maven("https://maven-central.storage-download.googleapis.com/maven2")
+         mavenCentral()
+         gradlePluginPortal()
+@@ -10,4 +11,5 @@ dependencyResolutionManagement {
+     repositories {
+         google()
++        maven("https://maven-central.storage-download.googleapis.com/maven2")
+         mavenCentral()
+     }

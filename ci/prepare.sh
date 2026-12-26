@@ -26,6 +26,7 @@ git archive --format=tar.gz --prefix="Tiviate-Remote-$REMOTE_VERSION/" "$tree" >
 git rev-parse HEAD > "$root/dist/upstream-commit.txt"
 
 export GRADLE_OPTS="${GRADLE_OPTS:-} -Dorg.gradle.daemon=false"
+export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:-} -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2"
 args=(-PremoteBuild "-PremoteRepository=$GITHUB_REPOSITORY" "-PremoteRevision=$revision" --console=plain)
 bash gradlew "${args[@]}" :core:test :app:testReleaseUnitTest \
   --tests app.tiviate.data.SettingsTest --tests 'app.tiviate.data.update.*' \
