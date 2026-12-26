@@ -44,6 +44,44 @@ index 07b2a7d..b3d996c 100644
 +        }
          release {
              signingConfig = signingConfigs.findByName("release")
+diff --git a/app/src/androidTest/java/app/tiviate/RemoteUpgradeTest.kt b/app/src/androidTest/java/app/tiviate/RemoteUpgradeTest.kt
+new file mode 100644
+index 0000000..8f72d43
+--- /dev/null
++++ b/app/src/androidTest/java/app/tiviate/RemoteUpgradeTest.kt
+@@ -0,0 +1,32 @@
++package app.tiviate
++
++import androidx.test.core.app.ApplicationProvider
++import androidx.test.ext.junit.runners.AndroidJUnit4
++import kotlinx.coroutines.flow.first
++import kotlinx.coroutines.runBlocking
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertTrue
++import org.junit.Test
++import org.junit.runner.RunWith
++
++/** CI runs these on opposite sides of an in-place APK replacement without clearing data. */
++@RunWith(AndroidJUnit4::class)
++class RemoteUpgradeTest {
++    private val graph get() = ApplicationProvider.getApplicationContext<TiviateApp>().graph
++    private val actions = mapOf(19 to "back_to_live", 20 to "start_over")
++
++    @Test fun writeFixture() = runBlocking {
++        val playlist = graph.playlists.addM3uUrl("Upgrade fixture", "https://example.invalid/fixture.m3u", null, null)
++        graph.settings.update {
++            it.copy(activePlaylistId = playlist, remoteAdvanced = true, buttonActions = actions, animations = false)
++        }
++    }
++
++    @Test fun readFixture() = runBlocking {
++        val settings = graph.settings.settings.first()
++        assertEquals("Upgrade fixture", graph.playlists.get(requireNotNull(settings.activePlaylistId))?.name)
++        assertEquals(actions, settings.buttonActions)
++        assertTrue(settings.remoteAdvanced)
++        assertEquals(false, settings.animations)
++    }
++}
 diff --git a/app/src/androidTest/java/app/tiviate/StartOverTest.kt b/app/src/androidTest/java/app/tiviate/StartOverTest.kt
 index 7d644e8..99a6422 100644
 --- a/app/src/androidTest/java/app/tiviate/StartOverTest.kt

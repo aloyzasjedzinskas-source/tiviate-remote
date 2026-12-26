@@ -28,6 +28,10 @@ args=(-PremoteBuild "-PremoteRepository=$GITHUB_REPOSITORY" -PremoteRevision=2 -
 bash gradlew "${args[@]}" :core:test :app:testReleaseUnitTest \
   --tests app.tiviate.data.SettingsTest --tests 'app.tiviate.data.update.*' \
   :app:assembleRelease :app:assembleDebug :app:assembleDebugAndroidTest
+cp app/build/outputs/apk/debug/app-debug.apk "$root/work/fixture-current.apk"
+cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$root/work/fixture-tests.apk"
+bash gradlew -PremoteBuild "-PremoteRepository=$GITHUB_REPOSITORY" -PremoteRevision=1 --console=plain :app:assembleDebug
+cp app/build/outputs/apk/debug/app-debug.apk "$root/work/fixture-previous.apk"
 [[ "$(schema_hash)" == "$expected_schema" ]]
 test "$(find "$schema_dir" -maxdepth 1 -name '*.json' -printf '%f\n' | sort -V | tail -1)" = 13.json
 cp app/build/outputs/apk/release/app-release-unsigned.apk "$root/dist/unsigned.apk"
