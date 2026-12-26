@@ -1,0 +1,11 @@
+/work/
+/dist/
+*.keystore
+*.jks
+*.apk
+*.m3u
+*.m3u8
+*.xml.gz
+*.log
+/.env
+/private/

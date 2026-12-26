@@ -1,0 +1,126 @@
+name: Verified Tiviate Remote release
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: verified-remote-release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      official: ${{ steps.plan.outputs.official }}
+      version: ${{ steps.plan.outputs.version }}
+      needed: ${{ steps.plan.outputs.needed }}
+    steps:
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=$(gh api repos/Amitk2108/tiviate/releases/latest --jq .tag_name)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          version="${tag#v}.2"
+          status=$(curl --silent --show-error --retry 2 -o /dev/null -w '%{http_code}' \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/v$version")
+          case "$status" in
+            200) needed=false ;;
+            404) needed=true ;;
+            *) exit 1 ;;
+          esac
+          printf 'official=%s\nversion=%s\nneeded=%s\n' "$tag" "$version" "$needed" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: plan
+    if: needs.plan.outputs.needed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      OFFICIAL_TAG: ${{ needs.plan.outputs.official }}
+      REMOTE_VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: bash ci/audit-public.sh
+      - name: Install Android tools
+        run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'emulator' 'platform-tools' 'system-images;android-34;google_apis;x86_64'
+      - name: Build and verify fixture tests
+        run: |
+          export JAVA_HOME="${JAVA_HOME_17_X64:?}"
+          bash ci/prepare.sh
+      - name: Android TV instrumentation
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo chmod a+rw /dev/kvm
+          echo no | avdmanager create avd --name fixture-tv --package 'system-images;android-34;google_apis;x86_64'
+          emulator -avd fixture-tv -port 5554 -skin 1920x1080 -no-window -no-audio -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          trap 'adb -s emulator-5554 emu kill || true' EXIT
+          timeout 240 bash -c 'until adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done'
+          bash ci/tv-test.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verified-input
+          path: |
+            dist/unsigned.apk
+            dist/source.tar.gz
+            dist/upstream-commit.txt
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: [plan, test]
+    if: needs.plan.outputs.needed == 'true' && needs.test.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      REMOTE_VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: verified-input
+          path: dist
+      - run: sdkmanager 'build-tools;35.0.0'
+      - name: Sign without executing candidate code
+        env:
+          TIVIATE_KEYSTORE: ${{ secrets.TIVIATE_KEYSTORE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f -- "$key"' EXIT
+          [[ -n "$TIVIATE_KEYSTORE" ]]
+          printf '%s' "$TIVIATE_KEYSTORE" | base64 --decode > "$key"
+          unset TIVIATE_KEYSTORE
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$key" --ks-key-alias androiddebugkey \
+            --ks-pass pass:android --key-pass pass:android --out "dist/Tiviate-Remote-$REMOTE_VERSION.apk" dist/unsigned.apk
+      - name: Verify the final artifact and publish it atomically
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="dist/Tiviate-Remote-$REMOTE_VERSION.apk"
+          bash ci/verify-apk.sh "$apk"
+          bash ci/audit-public.sh
+          (cd dist && sha256sum "Tiviate-Remote-$REMOTE_VERSION.apk" source.tar.gz > SHA256SUMS)
+          tag="v$REMOTE_VERSION"
+          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Tiviate Remote $REMOTE_VERSION" \
+            --notes "Verified release. Includes the public corresponding source. Upstream commit: $(cat dist/upstream-commit.txt)." \
+            "$apk" dist/source.tar.gz dist/SHA256SUMS
+          gh release edit "$tag" --draft=false --latest

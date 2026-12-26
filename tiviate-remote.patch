@@ -1,0 +1,554 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 07b2a7d..b3d996c 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -16,6 +16,13 @@ android {
+     // (com.amitdevstudio.couchwave, kept from its first name, Couchwave TV), targeting Android 16 as new Play apps must.
+     val play = project.hasProperty("play")
++    val remoteBuild = project.hasProperty("remoteBuild")
++    val remoteRepository = providers.gradleProperty("remoteRepository").orElse("").get()
++    require(remoteRepository.isEmpty() || remoteRepository.matches(Regex("[A-Za-z0-9-]+/[A-Za-z0-9_.-]+")))
+     defaultConfig {
+-        applicationId = if (play) "com.amitdevstudio.couchwave" else "app.tiviate"
++        applicationId = when {
++            remoteBuild -> "app.tiviate.remote"
++            play -> "com.amitdevstudio.couchwave"
++            else -> "app.tiviate"
++        }
+         minSdk = 24
+         targetSdk = if (play) 36 else 35
+@@ -28,7 +35,17 @@ android {
+         // F-Droid builds (-Pfdroid) leave updates to F-Droid: no GitHub check and no install permission.
+         // Google Play builds leave them to Play, and also go without donation links and starting with the TV.
+-        buildConfigField("boolean", "SELF_UPDATE", (!project.hasProperty("fdroid") && !play).toString())
++        buildConfigField("boolean", "SELF_UPDATE", (!project.hasProperty("fdroid") && !play && !remoteBuild).toString())
+         buildConfigField("boolean", "PLAY", play.toString())
+     }
++    if (remoteBuild) {
++        // The local updater orders releases by upstream tag. Equal Android codes permit rollback without a downgrade.
++        defaultConfig.versionCode = 79
++        val revision = providers.gradleProperty("remoteRevision").orElse("2").get().toInt()
++        require(revision > 0)
++        defaultConfig.versionName = "${defaultConfig.versionName}.$revision"
++        defaultConfig.resValue("string", "app_name", "Tiviate Remote")
++    }
++    defaultConfig.buildConfigField("boolean", "REMOTE_BUILD", remoteBuild.toString())
++    defaultConfig.buildConfigField("String", "REMOTE_REPOSITORY", "\"$remoteRepository\"")
+     if (project.hasProperty("fdroid")) sourceSets["release"].manifest.srcFile("src/fdroid/AndroidManifest.xml")
+     if (play) {
+@@ -60,4 +77,7 @@ android {
+ 
+     buildTypes {
++        debug {
++            if (remoteBuild && project.hasProperty("remoteLab")) applicationIdSuffix = ".lab"
++        }
+         release {
+             signingConfig = signingConfigs.findByName("release")
+diff --git a/app/src/androidTest/java/app/tiviate/StartOverTest.kt b/app/src/androidTest/java/app/tiviate/StartOverTest.kt
+index 7d644e8..99a6422 100644
+--- a/app/src/androidTest/java/app/tiviate/StartOverTest.kt
++++ b/app/src/androidTest/java/app/tiviate/StartOverTest.kt
+@@ -38,23 +38,6 @@ class StartOverTest {
+     @Test
+     fun fromTheStartPlaysTheProgrammeOnAirFromTheArchiveUpToNow() {
+-        fixtures = FixtureServer().start()
+-        runBlocking {
+-            val id = graph.playlists.addM3uUrl("Xtream archive", fixtures.url("/xtarch.m3u"), null, null)
+-            graph.playlists.sync(id).first { it is SyncProgress.Done || it is SyncProgress.Failed }
+-            graph.settings.update { it.copy(activePlaylistId = id, startFullscreen = true) }
+-        }
+-        scenario = ActivityScenario.launch(MainActivity::class.java)
+-        rule.waitUntil(20_000) { graph.player.engine.state.value.isPlaying }
+-        // The guide's half-hour programme on air (the fixture guide's slots start on the half hour).
+-        var onAir: app.tiviate.data.db.ProgrammeEntity? = null
+-        rule.waitUntil(20_000) {
+-            val ref = graph.player.current.value?.epgRef
+-            onAir = ref?.let { runBlocking { graph.channels.nowNext(listOf(it))[it]?.now } }
+-            onAir != null
+-        }
+-        val programme = onAir!!
+-        // The card shows once the programme began a minute ago.
+-        (programme.startMs + 61_000 - System.currentTimeMillis()).takeIf { it > 0 }?.let { Thread.sleep(it) }
+-        rule.waitForIdle()
++        startFixture()
++        val programme = currentProgramme()
+         Remote.ok()
+         rule.waitUntil(10_000) { rule.onAllNodesWithTagExists("options_panel") }
+@@ -73,11 +56,57 @@ class StartOverTest {
+             .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date(ms))
+         assertTrue("from the programme's start: $link", link.endsWith("/${minute(programme.startMs)}/77.ts"))
+-        // Xtream names whole minutes, rounded up: up to the moment the card was picked, not the programme's 30 minutes.
+         fun minutesTo(t: Long) = (t / 1000 - programme.startMs / 1000 + 59) / 60
+         val minutes = Regex("""/timeshift/ux/px/(\d+)/""").find(link)!!.groupValues[1].toLong()
+         assertTrue("up to now: $minutes min in $link", minutes in minutesTo(before)..minutesTo(after))
+-
+         val engine = graph.player.engine
+         rule.waitUntil(20_000) { engine.state.value.isPlaying && engine.currentUrl.orEmpty().contains("/timeshift/ux/px/") && graph.player.catchup.value != null }
+     }
++
++    @Test
++    fun ringDownRestartsAndRingUpReturnsToTheSameLiveChannel() {
++        startFixture(withRing = true)
++        val programme = currentProgramme()
++        val channel = graph.player.current.value!!.stableKey
++        Remote.down()
++        rule.waitUntil(20_000) { graph.player.catchup.value?.startMs == programme.startMs && fixtures.archiveRequests.isNotEmpty() }
++        assertTrue(!rule.onAllNodesWithTagExists("options_panel"))
++        val requests = fixtures.archiveRequests.size
++        Remote.down()
++        rule.waitUntil(20_000) { fixtures.archiveRequests.size > requests }
++        assertEquals(programme.startMs, graph.player.catchup.value?.startMs)
++        Remote.up()
++        rule.waitUntil(20_000) { graph.player.catchup.value == null && graph.player.engine.state.value.isPlaying }
++        assertEquals(channel, graph.player.current.value?.stableKey)
++    }
++
++    private fun startFixture(withRing: Boolean = false) {
++        fixtures = FixtureServer().start()
++        runBlocking {
++            val id = graph.playlists.addM3uUrl("Xtream archive", fixtures.url("/xtarch.m3u"), null, null)
++            graph.playlists.sync(id).first { it is SyncProgress.Done || it is SyncProgress.Failed }
++            graph.settings.update {
++                if (!withRing) it.copy(activePlaylistId = id, startFullscreen = true) else it.copy(
++                    activePlaylistId = id, startFullscreen = true, remoteAdvanced = true,
++                    buttonActions = mapOf(19 to "back_to_live", 20 to "start_over"),
++                )
++            }
++        }
++        scenario = ActivityScenario.launch(MainActivity::class.java)
++        rule.waitUntil(20_000) { graph.player.engine.state.value.isPlaying }
++    }
++
++    private fun currentProgramme(): app.tiviate.data.db.ProgrammeEntity {
++        // The guide's half-hour programme on air (the fixture guide's slots start on the half hour).
++        var onAir: app.tiviate.data.db.ProgrammeEntity? = null
++        rule.waitUntil(20_000) {
++            val ref = graph.player.current.value?.epgRef
++            onAir = ref?.let { runBlocking { graph.channels.nowNext(listOf(it))[it]?.now } }
++            onAir != null
++        }
++        val programme = onAir!!
++        // The card shows once the programme began a minute ago.
++        (programme.startMs + 61_000 - System.currentTimeMillis()).takeIf { it > 0 }?.let { Thread.sleep(it) }
++        rule.waitForIdle()
++        return programme
++    }
+ }
+diff --git a/app/src/main/assets/i18n/lt.json b/app/src/main/assets/i18n/lt.json
+index 35b749b..86a0e32 100644
+--- a/app/src/main/assets/i18n/lt.json
++++ b/app/src/main/assets/i18n/lt.json
+@@ -146,4 +146,8 @@
+ "Save User-Agent": "Išsaugoti User-Agent",
+ "Up / Down while watching": "Aukštyn / Žemyn žiūrint",
++"Start over is unavailable for this programme": "Šios laidos nuo pradžios žiūrėti negalima",
++"No verified Tiviate Remote update is available": "Patikrinto „Tiviate Remote“ atnaujinimo šiuo metu nėra",
++"New official Tiviate version: %s": "Nauja oficiali „Tiviate“ versija: %s",
++"Tiviate Remote automatic publishing is disabled on GitHub": "„GitHub“ išjungtas automatinis „Tiviate Remote“ laidų skelbimas",
+ "Up: next channel · Down: options": "Aukštyn: kitas kanalas · Žemyn: parinktys",
+ "Up and Down: change channel": "Aukštyn ir Žemyn: keisti kanalą",
+diff --git a/app/src/main/java/app/tiviate/data/Settings.kt b/app/src/main/java/app/tiviate/data/Settings.kt
+index a73a811..bf936ab 100644
+--- a/app/src/main/java/app/tiviate/data/Settings.kt
++++ b/app/src/main/java/app/tiviate/data/Settings.kt
+@@ -644,4 +644,5 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
+                 }
+             }
++            p.migrateRemoteRing()
+         }
+     }
+@@ -1467,5 +1468,27 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
+         fun create(context: Context): SettingsStore = forFile(context.preferencesDataStoreFile("settings"))
+ 
+-        fun forFile(file: File): SettingsStore = SettingsStore(PreferenceDataStoreFactory.create(produceFile = { file }))
++        fun forFile(file: File): SettingsStore = SettingsStore(PreferenceDataStoreFactory.create(
++            migrations = listOf(object : androidx.datastore.core.DataMigration<Preferences> {
++                override suspend fun shouldMigrate(currentData: Preferences) = currentData[UP_DOWN] == "LIVE_START_OVER"
++                override suspend fun migrate(currentData: Preferences): Preferences =
++                    currentData.toMutablePreferences().apply { migrateRemoteRing() }
++                override suspend fun cleanUp() = Unit
++            }),
++            produceFile = { file },
++        ))
++
++        private fun androidx.datastore.preferences.core.MutablePreferences.migrateRemoteRing() {
++            if (this[UP_DOWN] != "LIVE_START_OVER") return
++            val up = android.view.KeyEvent.KEYCODE_DPAD_UP
++            val down = android.view.KeyEvent.KEYCODE_DPAD_DOWN
++            val keys = setOf(up, down)
++            val buttons = app.tiviate.ui.player.RemoteButtons
++            this[BUTTON_ACTIONS] = buttons.encode(buttons.decode(this[BUTTON_ACTIONS].orEmpty()) +
++                mapOf(up to buttons.BACK_TO_LIVE, down to buttons.START_OVER))
++            this[BUTTON_DOUBLE_ACTIONS] = buttons.encode(buttons.decode(this[BUTTON_DOUBLE_ACTIONS].orEmpty()) - keys)
++            this[BUTTON_LONG_ACTIONS] = buttons.encode(buttons.decode(this[BUTTON_LONG_ACTIONS].orEmpty()) - keys)
++            this[REMOTE_ADVANCED] = true
++            this[UP_DOWN] = UpDownMode.ZAP.name
++        }
+     }
+ }
+diff --git a/app/src/main/java/app/tiviate/data/update/RemoteUpdates.kt b/app/src/main/java/app/tiviate/data/update/RemoteUpdates.kt
+new file mode 100644
+index 0000000..9a146aa
+--- /dev/null
++++ b/app/src/main/java/app/tiviate/data/update/RemoteUpdates.kt
+@@ -0,0 +1,105 @@
++package app.tiviate.data.update
++
++import android.content.Context
++import android.content.pm.PackageManager
++import android.os.Build
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.setValue
++import app.tiviate.BuildConfig
++import java.io.File
++import java.security.MessageDigest
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.withContext
++import okhttp3.OkHttpClient
++import okhttp3.Request
++import org.json.JSONObject
++
++/** Separate the creator's release notice from the artifacts this fork can install. */
++object RemoteUpdates {
++    private val versionPattern = Regex("[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+")
++    private val digestPattern = Regex("[a-f0-9]{64}")
++    val upstreamVersion: String get() = BuildConfig.VERSION_NAME.substringBeforeLast('.')
++    var officialVersion by mutableStateOf<String?>(null)
++        private set
++    var automationDisabled by mutableStateOf(false)
++        private set
++    suspend fun check(http: OkHttpClient): Release? {
++        val official = UpdateChecker.latest(http)?.version
++        if (official != null) {
++            officialVersion = official.takeIf { UpdateChecker.isNewer(it, upstreamVersion) }
++        }
++        val result = withContext(Dispatchers.IO) {
++            if (BuildConfig.REMOTE_REPOSITORY.isEmpty()) return@withContext null
++            runCatching {
++                val request = Request.Builder()
++                    .url("https://api.github.com/repos/${BuildConfig.REMOTE_REPOSITORY}/releases/latest")
++                    .header("Accept", "application/vnd.github+json").build()
++                http.newCall(request).execute().use { response ->
++                    check(response.isSuccessful)
++                    parse(response.body.string(), BuildConfig.REMOTE_REPOSITORY)
++                }
++            }.getOrNull()
++        }
++        val officialAhead = officialVersion?.let { latest ->
++            UpdateChecker.isNewer(latest, result?.version?.substringBeforeLast('.') ?: upstreamVersion)
++        } == true
++        automationDisabled = officialAhead && withContext(Dispatchers.IO) {
++            if (BuildConfig.REMOTE_REPOSITORY.isEmpty()) return@withContext false
++            runCatching {
++                val request = Request.Builder()
++                    .url("https://api.github.com/repos/${BuildConfig.REMOTE_REPOSITORY}/actions/workflows/release.yml")
++                    .build()
++                http.newCall(request).execute().use { response ->
++                    response.isSuccessful && JSONObject(response.body.string()).optString("state").startsWith("disabled_")
++                }
++            }.getOrDefault(false)
++        }
++        return result
++    }
++
++    internal fun parse(json: String, repository: String): Release? = runCatching {
++        val release = JSONObject(json)
++        if (release.optBoolean("draft") || release.optBoolean("prerelease")) return null
++        val version = release.getString("tag_name").removePrefix("v")
++        if (!versionPattern.matches(version)) return null
++        val name = "Tiviate-Remote-$version.apk"
++        val assets = release.getJSONArray("assets")
++        val asset = (0 until assets.length()).map(assets::getJSONObject).singleOrNull {
++            it.optString("name") == name && it.optString("state") == "uploaded"
++        } ?: return null
++        val url = "https://github.com/$repository/releases/download/v$version/$name"
++        val digest = asset.optString("digest")
++        val size = asset.optLong("size")
++        if (asset.optString("browser_download_url") != url || !digest.startsWith("sha256:") ||
++            !digestPattern.matches(digest.removePrefix("sha256:")) || size !in 1L..100_000_000L
++        ) return null
++        Release(version, url, size, release.optString("body"), digest.removePrefix("sha256:"))
++    }.getOrNull()
++
++    @Suppress("DEPRECATION")
++    internal fun verify(context: Context, apk: File, release: Release) {
++        val expected = requireNotNull(release.sha256)
++        val digest = MessageDigest.getInstance("SHA-256")
++        apk.inputStream().use { stream ->
++            val buffer = ByteArray(64 * 1024)
++            while (true) {
++                val count = stream.read(buffer)
++                if (count < 0) break
++                digest.update(buffer, 0, count)
++            }
++        }
++        check(digest.digest().joinToString("") { "%02x".format(it) } == expected)
++        val pm = context.packageManager
++        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) PackageManager.GET_SIGNING_CERTIFICATES
++            else PackageManager.GET_SIGNATURES
++        val installed = pm.getPackageInfo(context.packageName, flags)
++        val candidate = requireNotNull(pm.getPackageArchiveInfo(apk.absolutePath, flags))
++        fun certs(info: android.content.pm.PackageInfo) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
++            info.signingInfo?.apkContentsSigners.orEmpty().toSet()
++        } else info.signatures.orEmpty().toSet()
++        check(candidate.packageName == context.packageName && candidate.versionName == release.version &&
++            candidate.versionCode == installed.versionCode && certs(installed).isNotEmpty() &&
++            certs(installed) == certs(candidate) && UpdateChecker.isNewer(release.version, BuildConfig.VERSION_NAME))
++    }
++}
+diff --git a/app/src/main/java/app/tiviate/data/update/UpdateChecker.kt b/app/src/main/java/app/tiviate/data/update/UpdateChecker.kt
+index 42ee854..156e639 100644
+--- a/app/src/main/java/app/tiviate/data/update/UpdateChecker.kt
++++ b/app/src/main/java/app/tiviate/data/update/UpdateChecker.kt
+@@ -15,5 +15,5 @@ import java.io.File
+ 
+ /** A newer Tiviate on GitHub Releases. */
+-data class Release(val version: String, val apkUrl: String, val apkSize: Long, val notes: String)
++data class Release(val version: String, val apkUrl: String, val apkSize: Long, val notes: String, val sha256: String? = null)
+ 
+ /**
+@@ -94,4 +94,5 @@ object UpdateChecker {
+     /** Downloads the APK into the app's cache; [onProgress] gets 0–100. */
+     suspend fun download(context: Context, http: OkHttpClient, release: Release, onProgress: (Int) -> Unit): File = withContext(Dispatchers.IO) {
++        if (app.tiviate.BuildConfig.REMOTE_BUILD) check(release.sha256 != null && release.apkSize in 1L..100_000_000L)
+         val dir = File(context.cacheDir, "updates").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+         val file = File(dir, "Tiviate-${release.version}.apk")
+@@ -109,4 +110,5 @@ object UpdateChecker {
+                         out.write(buf, 0, n)
+                         done += n
++                    if (app.tiviate.BuildConfig.REMOTE_BUILD) check(done <= release.apkSize)
+                         val pct = if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else 0
+                         if (pct != last) { last = pct; onProgress(pct) }
+@@ -116,4 +118,10 @@ object UpdateChecker {
+             if (release.apkSize > 0) check(file.length() == release.apkSize) { "Incomplete download" }
+         }
++        if (app.tiviate.BuildConfig.REMOTE_BUILD) {
++            runCatching { RemoteUpdates.verify(context, file, release) }.getOrElse { failure ->
++                file.delete()
++                throw failure
++            }
++        }
+         file
+     }
+diff --git a/app/src/main/java/app/tiviate/player/PlayerController.kt b/app/src/main/java/app/tiviate/player/PlayerController.kt
+index 4b3f078..5d16a82 100644
+--- a/app/src/main/java/app/tiviate/player/PlayerController.kt
++++ b/app/src/main/java/app/tiviate/player/PlayerController.kt
+@@ -245,5 +245,7 @@ class PlayerController(
+         if (needsPin(channel) { tune(channel, playlistUserAgent) }) return
+         val already = _current.value?.stableKey == channel.stableKey && _current.value?.playlistId == channel.playlistId
+-        if (already && engine.state.value.error == null && (engine.state.value.channelKey == channel.stableKey || _playingFrom.value != null)) return
++        if (already && _catchup.value == null && engine.state.value.error == null &&
++            (engine.state.value.channelKey == channel.stableKey || _playingFrom.value != null)
++        ) return
+         _current.value?.takeIf { it.stableKey != channel.stableKey }?.let { _previous.value = it }
+         _current.value = channel
+diff --git a/app/src/main/java/app/tiviate/ui/AppRoot.kt b/app/src/main/java/app/tiviate/ui/AppRoot.kt
+index e48739b..99815fa 100644
+--- a/app/src/main/java/app/tiviate/ui/AppRoot.kt
++++ b/app/src/main/java/app/tiviate/ui/AppRoot.kt
+@@ -134,7 +134,10 @@ fun AppRoot() {
+         val s = graph.settings.settings.first()
+         val now = System.currentTimeMillis()
+-        if (app.tiviate.BuildConfig.SELF_UPDATE && app.tiviate.data.update.UpdateChecker.dueForCheck(s.checkUpdates, s.lastUpdateCheck, now)) {
++        if ((app.tiviate.BuildConfig.SELF_UPDATE || app.tiviate.BuildConfig.REMOTE_BUILD) &&
++            app.tiviate.data.update.UpdateChecker.dueForCheck(s.checkUpdates, s.lastUpdateCheck, now)) {
+             graph.settings.update { it.copy(lastUpdateCheck = now) }
+-            val latest = app.tiviate.data.update.UpdateChecker.latest(graph.http, s.testBuilds)
++            val latest = if (app.tiviate.BuildConfig.REMOTE_BUILD) {
++                app.tiviate.data.update.RemoteUpdates.check(graph.http)
++            } else app.tiviate.data.update.UpdateChecker.latest(graph.http, s.testBuilds)
+             if (latest != null && app.tiviate.data.update.UpdateChecker.shouldOffer(latest.version, app.tiviate.BuildConfig.VERSION_NAME, s.skippedUpdate, s.testBuilds)) {
+                 app.tiviate.ui.components.UpdatePrompt.release = latest
+diff --git a/app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt b/app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt
+index 6923c37..a5f5ea9 100644
+--- a/app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt
++++ b/app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt
+@@ -212,4 +212,32 @@ fun PlayerScreen() {
+     val kidsOn by graph.profiles.kidsOn.collectAsStateWithLifecycle(false)
+ 
++    fun backToLive() {
++        val player = graph.player
++        val channel = player.current.value ?: return
++        if (player.catchup.value != null) {
++            player.tune(channel, playlist?.takeIf { it.id == channel.playlistId }?.userAgent)
++        } else if (engine.state.value.isPaused || behindLive(engine.seekInfo(), archive = false)) {
++            engine.goLive()
++        }
++    }
++
++    fun startOver(closeOptions: Boolean = false) {
++        val player = graph.player
++        val channel = player.current.value ?: return
++        val archive = player.catchup.value
++        keyScope.launch {
++            val source = graph.playlists.get(channel.playlistId)
++            val onAir = if (archive == null) channel.epgRef?.let { graph.channels.nowNext(listOf(it))[it]?.now } else null
++            if (player.current.value != channel || player.catchup.value != archive) return@launch
++            val started = when {
++                archive != null -> player.playCatchup(channel, source, archive.title, archive.startMs, archive.stopMs)
++                onAir != null -> player.playCatchup(channel, source, onAir.title, onAir.startMs, onAir.stopMs)
++                else -> false
++            }
++            if (started && closeOptions) vm.close()
++            if (!started) vm.showToast(t("Start over is unavailable for this programme"))
++        }
++    }
++
+     fun optionItems(subtitle: String): List<OptionItem> {
+         fun pick(tag: String, kind: PickerKind) { vm.lastOptionTag = tag; vm.open(Overlay.Picker(kind)) }
+@@ -247,11 +275,8 @@ fun PlayerScreen() {
+                         it.startMs, it.stopMs, System.currentTimeMillis(),
+                     )
+-                }?.let { p ->
++                }?.let {
+                     OptionItem("option_start_over", t("From the start"), null) {
+                         vm.lastOptionTag = "option_start_over"
+-                        graph.appScope.launch {
+-                            val pl = graph.playlists.get(c.playlistId)
+-                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { if (graph.player.playCatchup(c, pl, p.title, p.startMs, p.stopMs)) vm.close() }
+-                        }
++                        startOver(closeOptions = true)
+                     }
+                 }
+@@ -265,5 +290,5 @@ fun PlayerScreen() {
+                 vm.lastOptionTag = "option_playpause"
+                 // From an archived programme: the channel live again; after a pause: the live edge.
+-                if (catchup != null) ch?.let { graph.player.tune(it, playlist?.userAgent) } else engine.goLive()
++                backToLive()
+             } else null,
+             // GitHub #87: a stream that froze starts again from here, without zapping away and back.
+@@ -356,4 +381,6 @@ fun PlayerScreen() {
+             RemoteButtons.CHANNEL_UP -> vm.zap(forward = true)
+             RemoteButtons.CHANNEL_DOWN -> vm.zap(forward = false)
++            RemoteButtons.BACK_TO_LIVE -> backToLive()
++            RemoteButtons.START_OVER -> startOver()
+             RemoteButtons.NEXT_PLAYLIST, RemoteButtons.PREVIOUS_PLAYLIST -> {
+                 val enabled = vm.playlists.value.filter { it.enabled }
+diff --git a/app/src/main/java/app/tiviate/ui/player/RemoteButtons.kt b/app/src/main/java/app/tiviate/ui/player/RemoteButtons.kt
+index 9e2965d..f42188d 100644
+--- a/app/src/main/java/app/tiviate/ui/player/RemoteButtons.kt
++++ b/app/src/main/java/app/tiviate/ui/player/RemoteButtons.kt
+@@ -61,4 +61,6 @@ object RemoteButtons {
+     const val NEXT_PLAYLIST = "next_playlist"
+     const val PREVIOUS_PLAYLIST = "previous_playlist"
++    const val BACK_TO_LIVE = "back_to_live"
++    const val START_OVER = "start_over"
+     /** Discussion #184: Sports on a button (the channel's programmes and archive are the Archive card's). */
+     const val SPORTS = "sports"
+@@ -77,5 +79,5 @@ object RemoteButtons {
+         NOTHING to "Nothing", OPTIONS to "Player options", INFO to "Info bar", GROUPS to "Groups", LIBRARY to "Movies & Series", EXIT to "Exit Tiviate",
+         CHANNEL_UP to "Next channel", CHANNEL_DOWN to "Previous channel in the list", NEXT_PLAYLIST to "Next playlist", PREVIOUS_PLAYLIST to "Previous playlist",
+-        SPORTS to "Sports",
++        SPORTS to "Sports", BACK_TO_LIVE to "Back to live", START_OVER to "From the start",
+     ) + (1..9).map { "$FAVORITE$it" to "Favorites: channel $it" } +
+         listOf(
+diff --git a/app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt b/app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt
+index dfaa5de..bb2596d 100644
+--- a/app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt
++++ b/app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt
+@@ -2602,5 +2602,5 @@ private fun AboutSection() {
+     SectionColumn {
+         AboutHero()
+-        if (BuildConfig.SELF_UPDATE) {
++        if (BuildConfig.SELF_UPDATE || BuildConfig.REMOTE_BUILD) {
+             Heading(t("Updates"))
+             UpdateRows()
+@@ -2668,5 +2668,5 @@ private fun LegalText(text: String) = Text(text, style = TextStyle(color = Token
+ @Composable
+ private fun AboutHero() {
+-    Column(Modifier.fillMaxWidth().background(Tokens.Surface, AboutPanel).padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
++    Column(Modifier.fillMaxWidth().reachableByRemote().background(Tokens.Surface, AboutPanel).padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+             // The logo layer of the adaptive icon (as on the welcome screen); the Play build's resources give TVphile's.
+@@ -2780,8 +2780,10 @@ private fun UpdateRows() {
+             result = null
+             scope.launch {
+-                val latest = app.tiviate.data.update.UpdateChecker.latest(graph.http, settings.testBuilds)
++                val latest = if (BuildConfig.REMOTE_BUILD) app.tiviate.data.update.RemoteUpdates.check(graph.http)
++                    else app.tiviate.data.update.UpdateChecker.latest(graph.http, settings.testBuilds)
+                 checking = false
+                 result = when {
+-                    latest == null -> t("Couldn't check for updates")
++                    latest == null -> if (BuildConfig.REMOTE_BUILD) t("No verified Tiviate Remote update is available")
++                        else t("Couldn't check for updates")
+                     app.tiviate.data.update.UpdateChecker.isNewer(latest.version, BuildConfig.VERSION_NAME, settings.testBuilds) -> { app.tiviate.ui.components.UpdatePrompt.release = latest; null }
+                     else -> t("You have the latest version")
+@@ -2789,7 +2791,13 @@ private fun UpdateRows() {
+             }
+         }, tag = "about_check_updates", caption = result)
++    if (BuildConfig.REMOTE_BUILD) {
++        app.tiviate.data.update.RemoteUpdates.officialVersion?.let { Caption(tf("New official Tiviate version: %s", it)) }
++        if (app.tiviate.data.update.RemoteUpdates.automationDisabled) {
++            Caption(t("Tiviate Remote automatic publishing is disabled on GitHub"))
++        }
++    }
+     ToggleRow(t("Check for updates automatically"), settings.checkUpdates, { scope.launch { graph.settings.update { it.copy(checkUpdates = !it.checkUpdates) } } }, tag = "setting_check_updates")
+     ToggleRow(t("Show what's new after an update"), settings.whatsNew, { scope.launch { graph.settings.update { it.copy(whatsNew = !it.whatsNew) } } }, tag = "setting_whats_new", caption = t("A few lines about the new version, once, the first time it opens."))
+-    ToggleRow(t("Test builds"), settings.testBuilds, { scope.launch { graph.settings.update { it.copy(testBuilds = !it.testBuilds) } } }, tag = "setting_test_builds", caption = t("Early versions with the newest fixes, before the release. They can have new bugs; the next release replaces them."))
++    if (!BuildConfig.REMOTE_BUILD) ToggleRow(t("Test builds"), settings.testBuilds, { scope.launch { graph.settings.update { it.copy(testBuilds = !it.testBuilds) } } }, tag = "setting_test_builds", caption = t("Early versions with the newest fixes, before the release. They can have new bugs; the next release replaces them."))
+ }
+ 
+diff --git a/app/src/test/java/app/tiviate/data/SettingsTest.kt b/app/src/test/java/app/tiviate/data/SettingsTest.kt
+index f0efd05..b369109 100644
+--- a/app/src/test/java/app/tiviate/data/SettingsTest.kt
++++ b/app/src/test/java/app/tiviate/data/SettingsTest.kt
+@@ -17,4 +17,23 @@ import org.junit.runner.RunWith
+ @RunWith(AndroidJUnit4::class)
+ class SettingsTest {
++    @Test
++    fun legacyRingBackupMigratesOnlyTheTwoArrows() = runBlocking {
++        val context = ApplicationProvider.getApplicationContext<Context>()
++        val store = SettingsStore.forFile(File(context.filesDir, "ring-${System.nanoTime()}.preferences_pb"))
++        store.importRaw(mapOf(
++            "up_down_mode" to "LIVE_START_OVER",
++            "button_actions" to setOf("19=option_playpause", "20=option_playpause", "82=options"),
++            "button_actions_double" to setOf("19=options", "82=info"),
++            "button_actions_long" to setOf("20=info"),
++        ))
++        val migrated = store.settings.first()
++        assertEquals(UpDownMode.ZAP, migrated.upDownMode)
++        assertTrue(migrated.remoteAdvanced)
++        assertEquals(mapOf(19 to "back_to_live", 20 to "start_over", 82 to "options"), migrated.buttonActions)
++        assertEquals(mapOf(82 to "info"), migrated.buttonDoubleActions)
++        assertTrue(migrated.buttonLongActions.isEmpty())
++        assertEquals("ZAP", store.exportRaw()["up_down_mode"])
++    }
++
+ 
+     /** Reddit (n8th8n): what suits one box's decoders and speakers stays on it when devices sync; a backup keeps it. */
+diff --git a/app/src/test/java/app/tiviate/data/update/RemoteUpdatesTest.kt b/app/src/test/java/app/tiviate/data/update/RemoteUpdatesTest.kt
+new file mode 100644
+index 0000000..76a8e85
+--- /dev/null
++++ b/app/src/test/java/app/tiviate/data/update/RemoteUpdatesTest.kt
+@@ -0,0 +1,28 @@
++package app.tiviate.data.update
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNull
++import org.junit.Test
++import org.junit.runner.RunWith
++import org.robolectric.RobolectricTestRunner
++
++@RunWith(RobolectricTestRunner::class)
++class RemoteUpdatesTest {
++    private val repository = "fixture/remote"
++    private val digest = "a".repeat(64)
++    private val url = "https://github.com/$repository/releases/download/v0.9.28.3/Tiviate-Remote-0.9.28.3.apk"
++    private val release = """
++        {"tag_name":"v0.9.28.3","draft":false,"prerelease":false,
++         "assets":[{"name":"Tiviate-Remote-0.9.28.3.apk","state":"uploaded","size":1000,
++                    "browser_download_url":"$url","digest":"sha256:$digest"}]}
++    """.trimIndent()
++
++    @Test fun acceptsOnlyTheExpectedRemoteAsset() {
++        assertEquals(digest, RemoteUpdates.parse(release, repository)?.sha256)
++        assertEquals("0.9.28.3", RemoteUpdates.parse(release, repository)?.version)
++        assertNull(RemoteUpdates.parse(release.replace(url, "https://example.invalid/fixture.apk"), repository))
++        assertNull(RemoteUpdates.parse(release.replace("sha256:$digest", ""), repository))
++        assertNull(RemoteUpdates.parse(release.replace("\"draft\":false", "\"draft\":true"), repository))
++        assertNull(RemoteUpdates.parse(release, "fixture/other"))
++    }
++}
