@@ -77,18 +77,52 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Install Android tools
-        run: bash ci/sdk.sh 'platforms;android-36' 'build-tools;35.0.0' 'emulator' 'platform-tools' 'system-images;android-34;google_apis;x86_64'
-      - name: Build and verify fixture tests
-        run: bash ci/prepare.sh
-      - name: Android TV instrumentation
+        run: bash ci/sdk.sh 'platforms;android-36' 'build-tools;35.0.0' 'emulator' 'platform-tools' 'system-images;android-30;google_apis;x86_64'
+      - name: Boot the fixture emulator
         shell: bash
         run: |
           set -euo pipefail
           sudo chmod a+rw /dev/kvm
-          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --name fixture-tv --package 'system-images;android-34;google_apis;x86_64'
-          "$ANDROID_HOME/emulator/emulator" -avd fixture-tv -port 5554 -skin 1920x1080 -no-window -no-audio -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --name fixture-tv --package 'system-images;android-30;google_apis;x86_64' <<<no
+          adb start-server
+          log="$RUNNER_TEMP/emulator.log"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd fixture-tv -port 5554 -no-window -no-audio -no-snapshot \
+            -no-boot-anim -accel on -gpu swiftshader -feature -Vulkan -memory 2048 > "$log" 2>&1 < /dev/null &
+          emulator_pid=$!
+          for attempt in {1..80}; do
+            if adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | grep -q '^1'; then
+              adb -s emulator-5554 shell wm size 1920x1080
+              exit 0
+            fi
+            kill -0 "$emulator_pid" 2>/dev/null || break
+            sleep 3
+          done
+          tail -80 "$log"
+          exit 1
+      - uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        id: gradle-cache
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.m2/repository/org/robolectric
+          key: tiviate-gradle-linux-v1-${{ needs.plan.outputs.version }}
+          restore-keys: tiviate-gradle-linux-v1-
+      - name: Build and verify fixture tests
+        run: bash ci/prepare.sh
+      - uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        if: steps.gradle-cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.m2/repository/org/robolectric
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
+      - name: Android TV instrumentation
+        shell: bash
+        run: |
+          set -euo pipefail
           trap 'adb -s emulator-5554 emu kill || true' EXIT
-          timeout 240 bash -c 'until adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done'
           bash ci/tv-test.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
