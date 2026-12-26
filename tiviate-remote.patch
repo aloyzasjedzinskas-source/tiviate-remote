@@ -400,7 +400,7 @@ index e48739b..99815fa 100644
              if (latest != null && app.tiviate.data.update.UpdateChecker.shouldOffer(latest.version, app.tiviate.BuildConfig.VERSION_NAME, s.skippedUpdate, s.testBuilds)) {
                  app.tiviate.ui.components.UpdatePrompt.release = latest
 diff --git a/app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt b/app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt
-index 6923c37..a5f5ea9 100644
+index 6923c37..e062203 100644
 --- a/app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt
 +++ b/app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt
 @@ -212,4 +212,32 @@ fun PlayerScreen() {
@@ -420,7 +420,7 @@ index 6923c37..a5f5ea9 100644
 +        val player = graph.player
 +        val channel = player.current.value ?: return
 +        val archive = player.catchup.value
-+        keyScope.launch {
++        keyScope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
 +            val source = graph.playlists.get(channel.playlistId)
 +            val onAir = if (archive == null) channel.epgRef?.let { graph.channels.nowNext(listOf(it))[it]?.now } else null
 +            if (player.current.value != channel || player.catchup.value != archive) return@launch
