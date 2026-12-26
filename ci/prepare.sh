@@ -5,7 +5,9 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 [[ ${GITHUB_REPOSITORY:?} =~ ^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$ ]]
 [[ ${OFFICIAL_TAG:?} =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-[[ ${REMOTE_VERSION:?} == "${OFFICIAL_TAG#v}.2" ]]
+revision=${REMOTE_VERSION##*.}
+[[ ${REMOTE_VERSION:?} == "${OFFICIAL_TAG#v}.$revision" ]]
+[[ "$revision" =~ ^[2-9]$|^[1-9][0-9]{1,3}$ ]]
 mkdir -p work dist
 git clone --quiet --depth 1 --branch "$OFFICIAL_TAG" -- https://github.com/Amitk2108/tiviate.git work/source
 cd work/source
@@ -24,7 +26,7 @@ git archive --format=tar.gz --prefix="Tiviate-Remote-$REMOTE_VERSION/" "$tree" >
 git rev-parse HEAD > "$root/dist/upstream-commit.txt"
 
 export GRADLE_OPTS="${GRADLE_OPTS:-} -Dorg.gradle.daemon=false"
-args=(-PremoteBuild "-PremoteRepository=$GITHUB_REPOSITORY" -PremoteRevision=2 --console=plain)
+args=(-PremoteBuild "-PremoteRepository=$GITHUB_REPOSITORY" "-PremoteRevision=$revision" --console=plain)
 bash gradlew "${args[@]}" :core:test :app:testReleaseUnitTest \
   --tests app.tiviate.data.SettingsTest --tests 'app.tiviate.data.update.*' \
   :app:assembleRelease :app:assembleDebug :app:assembleDebugAndroidTest
@@ -34,4 +36,5 @@ bash gradlew -PremoteBuild "-PremoteRepository=$GITHUB_REPOSITORY" -PremoteRevis
 cp app/build/outputs/apk/debug/app-debug.apk "$root/work/fixture-previous.apk"
 [[ "$(schema_hash)" == "$expected_schema" ]]
 test "$(find "$schema_dir" -maxdepth 1 -name '*.json' -printf '%f\n' | sort -V | tail -1)" = 13.json
+git diff --quiet
 cp app/build/outputs/apk/release/app-release-unsigned.apk "$root/dist/unsigned.apk"
