@@ -14,7 +14,13 @@ grep -Eq "^native-code:.*'arm64-v8a'" <<<"$badging"
 entries=$(unzip -Z1 "$apk")
 grep -Fxq 'assets/dexopt/baseline.prof' <<<"$entries"
 grep -Fxq 'assets/dexopt/baseline.profm' <<<"$entries"
-if grep -Eiq '(^|/)(settings[.]preferences_pb|.*[.]keystore|.*[.]jks|.*[.]m3u8?|.*[.]db|tiviate-backup[^/]*)$' <<<"$entries"; then
-  printf 'Unexpected private-data file type in APK\n' >&2
-  exit 1
-fi
+# The official source contains one public demo playlist. Pin its bytes before excluding it.
+demo_hash=$(unzip -p "$apk" assets/demo.m3u | sha256sum | cut -d' ' -f1)
+[[ "$demo_hash" == ecd7db493fe4963164d91baf438745715e4d5f02c18a531810d6f7bbf7c61bbc ]]
+while IFS= read -r entry; do
+  [[ "$entry" == assets/demo.m3u ]] && continue
+  if grep -Eiq '(^|/)(settings[.]preferences_pb|.*[.]keystore|.*[.]jks|.*[.]m3u8?|.*[.]db|tiviate-backup[^/]*)$' <<<"$entry"; then
+    printf 'Unexpected private-data file type in APK\n' >&2
+    exit 1
+  fi
+done <<<"$entries"
