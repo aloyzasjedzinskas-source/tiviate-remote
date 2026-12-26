@@ -44,6 +44,28 @@ index 07b2a7d..b3d996c 100644
 +        }
          release {
              signingConfig = signingConfigs.findByName("release")
+diff --git a/app/src/androidTest/java/app/tiviate/ArchiveTest.kt b/app/src/androidTest/java/app/tiviate/ArchiveTest.kt
+index c1cb618..3969704 100644
+--- a/app/src/androidTest/java/app/tiviate/ArchiveTest.kt
++++ b/app/src/androidTest/java/app/tiviate/ArchiveTest.kt
+@@ -66,5 +66,5 @@ class ArchiveTest {
+         Remote.left()
+         rule.waitUntil(3_000) { focusedOn("НТВ Show 2") }
+-        assertTrue("↺ on what aired", rule.onAllNodesWithContentDescriptionExists("Catch-up"))
++        assertTrue("↺ on what aired", rule.onAllNodesWithContentDescriptionExists(app.tiviate.ui.t("Catch-up")))
+         assertFalse("no groups column", rule.onAllNodesWithTagExists("guide_groups"))
+         Remote.ok()
+diff --git a/app/src/androidTest/java/app/tiviate/DrmPlaybackTest.kt b/app/src/androidTest/java/app/tiviate/DrmPlaybackTest.kt
+index 9c009e8..018f332 100644
+--- a/app/src/androidTest/java/app/tiviate/DrmPlaybackTest.kt
++++ b/app/src/androidTest/java/app/tiviate/DrmPlaybackTest.kt
+@@ -60,5 +60,5 @@ class DrmPlaybackTest {
+         Remote.press(KeyEvent.KEYCODE_CHANNEL_UP) // "Wrong Key"
+         rule.waitUntil(20_000) { graph.player.engine.state.value.issue == PlaybackIssue.DRM_REFUSED }
+-        rule.waitUntil(3_000) { rule.textExists("This channel's protection couldn't be unlocked") }
++        rule.waitUntil(3_000) { rule.textExists(app.tiviate.ui.t("This channel's protection couldn't be unlocked")) }
+     }
+ }
 diff --git a/app/src/androidTest/java/app/tiviate/RemoteUpgradeTest.kt b/app/src/androidTest/java/app/tiviate/RemoteUpgradeTest.kt
 new file mode 100644
 index 0000000..8f72d43
@@ -369,6 +391,56 @@ index 42ee854..156e639 100644
 +        }
          file
      }
+diff --git a/app/src/main/java/app/tiviate/player/Media3Engine.kt b/app/src/main/java/app/tiviate/player/Media3Engine.kt
+index 6d2460f..2536c46 100644
+--- a/app/src/main/java/app/tiviate/player/Media3Engine.kt
++++ b/app/src/main/java/app/tiviate/player/Media3Engine.kt
+@@ -722,4 +722,5 @@ class Media3Engine(
+         // A kind of link this build has no player part for (rtsp://, Smooth Streaming): the error card, not a crash (report #132).
+         val isHls = item.localConfiguration?.mimeType == androidx.media3.common.MimeTypes.APPLICATION_M3U8
++        val hlsArchiveTsFlags = if (archiveSpan != null && isHls && r.drm == null) TS_PAYLOAD_READER_FLAGS else 0
+         // Reports 278, 279, 330 (setting, off by default): a live HLS channel read as one TS stream, so every sound PID is a track.
+         // Not archives, films, DRM or the rewind buffer; a link that failed so before it played goes back to the HLS player.
+@@ -732,10 +733,19 @@ class Media3Engine(
+                 // Second try without trusting the playlist's CODECS; the subtitle clock guard when the setting is on.
+                 androidx.media3.exoplayer.hls.HlsMediaSource.Factory(dataSource).setAllowChunklessPreparation(false)
+-                    .setExtractorFactory(if (syncSubtitleClock) SubtitleClockHlsExtractorFactory(ignorePlaylistCodecs = true) else HlsIgnoringPlaylistCodecs)
++                    .setExtractorFactory(
++                        if (syncSubtitleClock) SubtitleClockHlsExtractorFactory(true, hlsArchiveTsFlags)
++                        else HlsIgnoringPlaylistCodecs(hlsArchiveTsFlags),
++                    )
+                     .createMediaSource(item)
+             } else if (syncSubtitleClock && isHls && r.drm == null) {
+                 // HLS segments get the subtitle clock guard (see SubtitleClock.kt); DRM keeps the default path.
+                 androidx.media3.exoplayer.hls.HlsMediaSource.Factory(dataSource)
+-                    .setExtractorFactory(SubtitleClockHlsExtractorFactory()).createMediaSource(item)
++                    .setExtractorFactory(SubtitleClockHlsExtractorFactory(tsPayloadReaderFlags = hlsArchiveTsFlags))
++                    .createMediaSource(item)
++            } else if (hlsArchiveTsFlags != 0) {
++                // Some archived MPEG-TS streams do not mark H.264 access units or start with an IDR.
++                androidx.media3.exoplayer.hls.HlsMediaSource.Factory(dataSource)
++                    .setExtractorFactory(androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory(hlsArchiveTsFlags, true))
++                    .createMediaSource(item)
+             } else factory.createMediaSource(item)
+         } catch (e: IllegalStateException) {
+@@ -1792,10 +1802,15 @@ internal fun pickSubtitle(languages: List<String?>): Int? =
+  * Used when the subtitle clock setting is off; with it on, [SubtitleClockHlsExtractorFactory] does the same and guards subtitles.
+  */
+-private object HlsIgnoringPlaylistCodecs : androidx.media3.exoplayer.hls.HlsExtractorFactory by androidx.media3.exoplayer.hls.HlsExtractorFactory.DEFAULT {
++private class HlsIgnoringPlaylistCodecs(
++    private val factory: androidx.media3.exoplayer.hls.HlsExtractorFactory,
++) : androidx.media3.exoplayer.hls.HlsExtractorFactory by factory {
++    constructor(tsPayloadReaderFlags: Int) : this(
++        androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory(tsPayloadReaderFlags, true),
++    )
+     override fun createExtractor(
+         uri: android.net.Uri, format: androidx.media3.common.Format, muxedCaptionFormats: List<androidx.media3.common.Format>?,
+         timestampAdjuster: androidx.media3.common.util.TimestampAdjuster, responseHeaders: Map<String, List<String>>,
+         sniffingExtractorInput: androidx.media3.extractor.ExtractorInput, playerId: androidx.media3.exoplayer.analytics.PlayerId,
+-    ) = androidx.media3.exoplayer.hls.HlsExtractorFactory.DEFAULT.createExtractor(
++    ) = factory.createExtractor(
+         uri, format.buildUpon().setCodecs(null).build(), muxedCaptionFormats, timestampAdjuster, responseHeaders, sniffingExtractorInput, playerId,
+     )
 diff --git a/app/src/main/java/app/tiviate/player/PlayerController.kt b/app/src/main/java/app/tiviate/player/PlayerController.kt
 index 4b3f078..5d16a82 100644
 --- a/app/src/main/java/app/tiviate/player/PlayerController.kt
@@ -382,6 +454,23 @@ index 4b3f078..5d16a82 100644
 +        ) return
          _current.value?.takeIf { it.stableKey != channel.stableKey }?.let { _previous.value = it }
          _current.value = channel
+diff --git a/app/src/main/java/app/tiviate/player/SubtitleClock.kt b/app/src/main/java/app/tiviate/player/SubtitleClock.kt
+index 1f207c5..edb7fa5 100644
+--- a/app/src/main/java/app/tiviate/player/SubtitleClock.kt
++++ b/app/src/main/java/app/tiviate/player/SubtitleClock.kt
+@@ -220,4 +220,5 @@ internal class SubtitleClockHlsExtractorFactory(
+     /** Second try for playlists that name only the video codec; see Media3Engine's HLS retry. */
+     private val ignorePlaylistCodecs: Boolean = false,
++    private val tsPayloadReaderFlags: Int = 0,
+ ) : HlsExtractorFactory {
+ 
+@@ -271,5 +272,5 @@ internal class SubtitleClockHlsExtractorFactory(
+     /** [DefaultHlsExtractorFactory]'s MPEG-TS setup, with the subtitle clock guard in the payload readers. */
+     private fun createTsExtractor(format: Format, declaredCaptionFormats: List<Format>?, timestampAdjuster: TimestampAdjuster): TsExtractor {
+-        var flags = DefaultTsPayloadReaderFactory.FLAG_IGNORE_SPLICE_INFO_STREAM
++        var flags = DefaultTsPayloadReaderFactory.FLAG_IGNORE_SPLICE_INFO_STREAM or tsPayloadReaderFlags
+         val captionFormats = if (declaredCaptionFormats != null) {
+             // The playlist declares closed caption renditions: ignore the stream's descriptors.
 diff --git a/app/src/main/java/app/tiviate/ui/AppRoot.kt b/app/src/main/java/app/tiviate/ui/AppRoot.kt
 index e48739b..99815fa 100644
 --- a/app/src/main/java/app/tiviate/ui/AppRoot.kt

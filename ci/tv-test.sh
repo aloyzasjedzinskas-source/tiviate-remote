@@ -21,7 +21,9 @@ run_test 'app.tiviate.RemoteUpgradeTest#readFixture'
 for class in \
   'app.tiviate.StartOverTest#fromTheStartPlaysTheProgrammeOnAirFromTheArchiveUpToNow' \
   'app.tiviate.StartOverTest#ringDownRestartsAndRingUpReturnsToTheSameLiveChannel' \
-  'app.tiviate.ArchiveTest#leftGoesToWhatAiredWhichPlaysFromTheFirstArchiveLinkTheServerKnows'; do
+  'app.tiviate.ArchiveTest#leftGoesToWhatAiredWhichPlaysFromTheFirstArchiveLinkTheServerKnows' \
+  'app.tiviate.DrmPlaybackTest#aClearKeyChannelPlaysWithTheKeysFromThePlaylist' \
+  'app.tiviate.DrmPlaybackTest#aWrongKeySaysTheProtectionCouldNotBeUnlocked'; do
   adb shell pm clear app.tiviate.remote >/dev/null
   run_test "$class"
 done
