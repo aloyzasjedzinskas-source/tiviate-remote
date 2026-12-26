@@ -14,3 +14,7 @@ grep -Eq "^native-code:.*'arm64-v8a'" <<<"$badging"
 entries=$(unzip -Z1 "$apk")
 grep -Fxq 'assets/dexopt/baseline.prof' <<<"$entries"
 grep -Fxq 'assets/dexopt/baseline.profm' <<<"$entries"
+if grep -Eiq '(^|/)(settings[.]preferences_pb|.*[.]keystore|.*[.]jks|.*[.]m3u8?|.*[.]db|tiviate-backup[^/]*)$' <<<"$entries"; then
+  printf 'Unexpected private-data file type in APK\n' >&2
+  exit 1
+fi
