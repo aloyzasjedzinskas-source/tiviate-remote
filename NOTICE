@@ -1,0 +1,21 @@
+Tiviate Remote is an unofficial modification of Tiviate, primarily adapted for personal use.
+It is independent of the original author and has no affiliation with or endorsement from him.
+Support and future updates for other users are not guaranteed.
+
+Original project: Tiviate by Amit Kumar (Amitk2108) and the Tiviate contributors.
+Original project URL: https://github.com/Amitk2108/tiviate
+Original copyright: Copyright (C) 2026 Amit Kumar and the Tiviate contributors.
+License: GNU General Public License, version 3 (see LICENSE). Distributed without warranty.
+
+Modification notice (2026-12-26): Tiviate Remote changes the fullscreen remote actions,
+update delivery, HLS archive playback and the About notices. Build and test changes
+are documented by the public patch and Git history.
+Project and releases: https://github.com/aloyzasjedzinskas-source/tiviate-remote
+Each release provides source.tar.gz for its APK, alongside its checksums.
+
+Bundled Jellyfin Media3 FFmpeg decoder 1.9.0+1 (GPL-3.0) and its pinned source dependencies:
+https://github.com/jellyfin/jellyfin-androidx-media/tree/af9ee4e26b2045e3ea6f2ebf4a18ac8ebfeae396
+https://github.com/androidx/media/tree/7cc1056f840ce226598d3b990d4a6f7cd17e2831
+https://github.com/FFmpeg/FFmpeg/tree/37c90f55d8b6c3948c79449b04755527b4ae1351
+The Jellyfin tree includes build scripts and pins both submodules. Its publish workflow
+documents the decoder build. The Tiviate source bundle retains all original notices.

@@ -1,3 +1,32 @@
+diff --git a/NOTICE b/NOTICE
+index b431ea4..d558518 100644
+--- a/NOTICE
++++ b/NOTICE
+@@ -18,2 +18,24 @@ This product includes software developed by third parties:
+ 
+ Tiviate does not contain code, images or text from TiviMate or any other proprietary player.
++
++Tiviate Remote is an unofficial modification of Tiviate, primarily adapted for personal use.
++It is independent of the original author and has no affiliation with or endorsement from him.
++Support and future updates for other users are not guaranteed.
++
++Original project: Tiviate by Amit Kumar (Amitk2108) and the Tiviate contributors.
++Original project URL: https://github.com/Amitk2108/tiviate
++Original copyright: Copyright (C) 2026 Amit Kumar and the Tiviate contributors.
++License: GNU General Public License, version 3 (see LICENSE). Distributed without warranty.
++
++Modification notice (2026-12-26): Tiviate Remote changes the fullscreen remote actions,
++update delivery, HLS archive playback and the About notices. Build and test changes
++are documented by the public patch and Git history.
++Project and releases: https://github.com/aloyzasjedzinskas-source/tiviate-remote
++Each release provides source.tar.gz for its APK, alongside its checksums.
++
++Bundled Jellyfin Media3 FFmpeg decoder 1.9.0+1 (GPL-3.0) and its pinned source dependencies:
++https://github.com/jellyfin/jellyfin-androidx-media/tree/af9ee4e26b2045e3ea6f2ebf4a18ac8ebfeae396
++https://github.com/androidx/media/tree/7cc1056f840ce226598d3b990d4a6f7cd17e2831
++https://github.com/FFmpeg/FFmpeg/tree/37c90f55d8b6c3948c79449b04755527b4ae1351
++The Jellyfin tree includes build scripts and pins both submodules. Its publish workflow
++documents the decoder build. The Tiviate source bundle retains all original notices.
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
 index 07b2a7d..b3d996c 100644
 --- a/app/build.gradle.kts
@@ -195,7 +224,7 @@ index 7d644e8..99a6422 100644
 +    }
  }
 diff --git a/app/src/main/assets/i18n/lt.json b/app/src/main/assets/i18n/lt.json
-index 35b749b..86a0e32 100644
+index 35b749b..fbfdfdf 100644
 --- a/app/src/main/assets/i18n/lt.json
 +++ b/app/src/main/assets/i18n/lt.json
 @@ -146,4 +146,8 @@
@@ -207,6 +236,34 @@ index 35b749b..86a0e32 100644
 +"Tiviate Remote automatic publishing is disabled on GitHub": "„GitHub“ išjungtas automatinis „Tiviate Remote“ laidų skelbimas",
  "Up: next channel · Down: options": "Aukštyn: kitas kanalas · Žemyn: parinktys",
  "Up and Down: change channel": "Aukštyn ir Žemyn: keisti kanalą",
+@@ -1469,4 +1473,10 @@
+ "Best": "Geriausia",
+ "Full HD": "Full HD",
+-"Settings → API keys: connect with a code, and what you watch is marked watched there.": "Nustatymai → API raktai: prisijunkite kodu, ir tai, ką žiūrite, ten bus pažymėta kaip žiūrėta."
++"Settings → API keys: connect with a code, and what you watch is marked watched there.": "Nustatymai → API raktai: prisijunkite kodu, ir tai, ką žiūrite, ten bus pažymėta kaip žiūrėta.",
++"Original Tiviate by %s": "Originalios „Tiviate“ autorius – %s",
++"Original project: %s": "Originalus projektas: %s",
++"Unofficial Tiviate modification, primarily adapted for personal use. Independent of the original author and without his endorsement.": "Neoficiali „Tiviate“ modifikacija, pirmiausia pritaikyta asmeniniams poreikiams. Ji nepriklausoma nuo originalaus autoriaus ir jo nepatvirtinta.",
++"Distributed under GNU GPL v3 without warranty. Support and future updates are not guaranteed.": "Platinama pagal GNU GPL v3 be garantijos. Techninis palaikymas ir būsimi atnaujinimai negarantuojami.",
++"License: gnu.org/licenses/gpl-3.0.html": "Licencija: gnu.org/licenses/gpl-3.0.html",
++"Remote releases and corresponding source: %s": "„Remote“ leidiniai ir juos atitinkantis pradinis kodas: %s"
+ }
+diff --git a/app/src/main/assets/i18n/ru.json b/app/src/main/assets/i18n/ru.json
+index 08d813c..159c015 100644
+--- a/app/src/main/assets/i18n/ru.json
++++ b/app/src/main/assets/i18n/ru.json
+@@ -1470,4 +1470,10 @@
+ "Best": "Лучшее",
+ "Full HD": "Full HD",
+-"Settings → API keys: connect with a code, and what you watch is marked watched there.": "Настройки → Ключи API: подключитесь по коду, и то, что вы смотрите, будет отмечаться там просмотренным."
++"Settings → API keys: connect with a code, and what you watch is marked watched there.": "Настройки → Ключи API: подключитесь по коду, и то, что вы смотрите, будет отмечаться там просмотренным.",
++"Original Tiviate by %s": "Автор оригинальной Tiviate — %s",
++"Original project: %s": "Оригинальный проект: %s",
++"Unofficial Tiviate modification, primarily adapted for personal use. Independent of the original author and without his endorsement.": "Неофициальная модификация Tiviate, адаптированная прежде всего для личного использования. Она независима от автора оригинала и не одобрена им.",
++"Distributed under GNU GPL v3 without warranty. Support and future updates are not guaranteed.": "Распространяется по лицензии GNU GPL v3 без гарантий. Поддержка и будущие обновления не гарантируются.",
++"License: gnu.org/licenses/gpl-3.0.html": "Лицензия: gnu.org/licenses/gpl-3.0.html",
++"Remote releases and corresponding source: %s": "Релизы Remote и соответствующий исходный код: %s"
+ }
 diff --git a/app/src/main/java/app/tiviate/data/Settings.kt b/app/src/main/java/app/tiviate/data/Settings.kt
 index a73a811..bf936ab 100644
 --- a/app/src/main/java/app/tiviate/data/Settings.kt
@@ -572,7 +629,7 @@ index 9e2965d..f42188d 100644
      ) + (1..9).map { "$FAVORITE$it" to "Favorites: channel $it" } +
          listOf(
 diff --git a/app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt b/app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt
-index dfaa5de..bb2596d 100644
+index dfaa5de..6cac87c 100644
 --- a/app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt
 +++ b/app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt
 @@ -2602,5 +2602,5 @@ private fun AboutSection() {
@@ -589,7 +646,35 @@ index dfaa5de..bb2596d 100644
 +    Column(Modifier.fillMaxWidth().reachableByRemote().background(Tokens.Surface, AboutPanel).padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
              // The logo layer of the adaptive icon (as on the welcome screen); the Play build's resources give TVphile's.
-@@ -2780,8 +2780,10 @@ private fun UpdateRows() {
+@@ -2691,13 +2691,25 @@ private fun AboutHero() {
+             }
+             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+-                Text(tf("Made by %s", AUTHOR_NAME), style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold))
++                Text(tf(if (BuildConfig.REMOTE_BUILD) "Original Tiviate by %s" else "Made by %s", AUTHOR_NAME), style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold))
+                 Text("github.com/$AUTHOR_GITHUB", style = TextStyle(color = Tokens.Cyan, fontSize = 14.sp, fontWeight = FontWeight.Medium))
+                 // Google Play builds update only through Play.
+                 Text(
+-                    if (BuildConfig.PLAY) tf("Source code: %s", PROJECT_URL) else tf("Source code and updates: %s", PROJECT_URL),
++                    when {
++                        BuildConfig.REMOTE_BUILD -> tf("Original project: %s", PROJECT_URL)
++                        BuildConfig.PLAY -> tf("Source code: %s", PROJECT_URL)
++                        else -> tf("Source code and updates: %s", PROJECT_URL)
++                    },
+                     style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize),
+                 )
+             }
+         }
++        if (BuildConfig.REMOTE_BUILD) {
++            LegalText(t("Unofficial Tiviate modification, primarily adapted for personal use. Independent of the original author and without his endorsement."))
++            LegalText(t("Distributed under GNU GPL v3 without warranty. Support and future updates are not guaranteed."))
++            LegalText(t("License: gnu.org/licenses/gpl-3.0.html"))
++            if (BuildConfig.REMOTE_REPOSITORY.isNotBlank()) {
++                LegalText(tf("Remote releases and corresponding source: %s", "github.com/${BuildConfig.REMOTE_REPOSITORY}/releases"))
++            }
++        }
+     }
+ }
+@@ -2780,8 +2792,10 @@ private fun UpdateRows() {
              result = null
              scope.launch {
 -                val latest = app.tiviate.data.update.UpdateChecker.latest(graph.http, settings.testBuilds)
@@ -602,7 +687,7 @@ index dfaa5de..bb2596d 100644
 +                        else t("Couldn't check for updates")
                      app.tiviate.data.update.UpdateChecker.isNewer(latest.version, BuildConfig.VERSION_NAME, settings.testBuilds) -> { app.tiviate.ui.components.UpdatePrompt.release = latest; null }
                      else -> t("You have the latest version")
-@@ -2789,7 +2791,13 @@ private fun UpdateRows() {
+@@ -2789,7 +2803,13 @@ private fun UpdateRows() {
              }
          }, tag = "about_check_updates", caption = result)
 +    if (BuildConfig.REMOTE_BUILD) {

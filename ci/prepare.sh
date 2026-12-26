@@ -21,6 +21,9 @@ expected_schema=96c3250d63758f5b87630e5d9308216d0df5597ff3ba375f1911a8023baa50ee
 schema_hash() { tr -d '\r' < "$schema_dir/$schema" | sha256sum | cut -d' ' -f1; }
 [[ "$(schema_hash)" == "$expected_schema" ]]
 # Archive only tracked public upstream files and the explicitly reviewed index changes.
+test -s LICENSE
+grep -Fq "Modification notice (" NOTICE
+grep -Fq "https://github.com/Amitk2108/tiviate" NOTICE
 tree=$(git write-tree)
 git archive --format=tar.gz --prefix="Tiviate-Remote-$REMOTE_VERSION/" "$tree" > "$root/dist/source.tar.gz"
 git rev-parse HEAD > "$root/dist/upstream-commit.txt"

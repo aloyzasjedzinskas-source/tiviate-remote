@@ -186,7 +186,13 @@ jobs:
           bash ci/audit-public.sh
           (cd dist && sha256sum "Tiviate-Remote-$REMOTE_VERSION.apk" source.tar.gz > SHA256SUMS)
           tag="v$REMOTE_VERSION"
+          {
+            printf 'Tiviate Remote is an **unofficial modification** of Tiviate, primarily adapted for personal use. It is independent of the original author and has no affiliation with or endorsement from him. Support and future updates for other users are not guaranteed.\n\n'
+            printf 'Original project: [Tiviate](https://github.com/Amitk2108/tiviate) by Amit Kumar (Amitk2108) and the Tiviate contributors.\n\n'
+            printf 'License: GPL-3.0, without warranty. The matching Corresponding Source is attached as source.tar.gz alongside the APK and SHA256SUMS. See the [dated modification and dependency notices](https://github.com/%s/blob/%s/NOTICE).\n\n' "$GITHUB_REPOSITORY" "$GITHUB_SHA"
+            printf 'Upstream commit: %s\n' "$(cat dist/upstream-commit.txt)"
+          } > "$RUNNER_TEMP/tiviate-release-notes.md"
           gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Tiviate Remote $REMOTE_VERSION" \
-            --notes "Verified release. Includes the public corresponding source. Upstream commit: $(cat dist/upstream-commit.txt)." \
+            --notes-file "$RUNNER_TEMP/tiviate-release-notes.md" \
             "$apk" dist/source.tar.gz dist/SHA256SUMS
           gh release edit "$tag" --draft=false --latest
