@@ -1,0 +1,4 @@
+# Upstream has both LF and CRLF blobs. Keep the patch's mixed context byte-for-byte.
+tiviate-remote.patch -text
+*.sh text eol=lf
+*.yml text eol=lf
