@@ -4,7 +4,7 @@ set -euo pipefail
 while IFS= read -r rev; do
   while IFS= read -r path; do
     case "$path" in
-      .github/workflows/release.yml|.gitignore|LICENSE|README.md|tiviate-remote.patch|ci/prepare.sh|ci/tv-test.sh|ci/verify-apk.sh|ci/audit-public.sh) ;;
+      .github/workflows/release.yml|.gitignore|LICENSE|README.md|tiviate-remote.patch|ci/prepare.sh|ci/tv-test.sh|ci/verify-apk.sh|ci/audit-public.sh|ci/sdk.sh) ;;
       *) printf 'Unexpected public path\n' >&2; exit 1 ;;
     esac
   done < <(git ls-tree -r --name-only "$rev")
